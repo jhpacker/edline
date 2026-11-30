@@ -1,0 +1,41 @@
+{
+  "name": "edline",
+  "version": "0.1.0",
+  "description": "Edit a hand-written HTML site's text in your browser; each save rewrites only what you changed.",
+  "keywords": [
+    "html",
+    "static-site",
+    "inline-editing",
+    "wysiwyg",
+    "contenteditable",
+    "editor"
+  ],
+  "license": "MIT",
+  "author": "Quantable LLC (https://quantable.com)",
+  "homepage": "https://github.com/jhpacker/edline#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jhpacker/edline.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jhpacker/edline/issues"
+  },
+  "bin": {
+    "edline": "edline.js"
+  },
+  "main": "edline.js",
+  "files": [
+    "edline.js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node edline.js example",
+    "test": "node test/save.js && node test/server.js",
+    "test:browsers": "node test/browsers.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0"
+  }
+}
