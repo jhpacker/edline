@@ -1,7 +1,7 @@
 {
   "name": "edline",
   "version": "0.1.0",
-  "description": "Edit a hand-written HTML site's text in your browser; each save rewrites only what you changed.",
+  "description": "Edit the text of pages an AI built for you, right in your browser. Each save changes only the words you changed in the HTML file: no rewritten markup, no separate editor.",
   "keywords": [
     "html",
     "static-site",

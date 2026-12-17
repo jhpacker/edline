@@ -1,8 +1,10 @@
 # edline
 
-Edit the text of a hand-written HTML site in your browser. Each save rewrites only what you
-changed, in that one file, so `git diff` shows your edit and nothing else: your indentation,
-quoting, entities and line breaks stay exactly as they were.
+Edit the text of HTML pages in place, in your browser. It's made for pages an AI coding
+assistant built for you: fix a word, a sentence or a link on the page itself, without opening the
+HTML in an editor or asking the AI to make the change and having it rewrite more than you meant.
+Each save rewrites only what you changed, in that one file, so `git diff` shows your edit and
+nothing else. Your indentation, quoting, entities and line breaks stay exactly as they were.
 
 ![The example site in edline: a phrase just made bold, the formatting bar at the bottom](docs/screenshot.png)
 
