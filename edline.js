@@ -14,30 +14,30 @@
 // Cmd-Shift-Z undo and redo within the block being edited. Cmd-click follows a link; the
 // bar's Editing switch turns editing off to browse normally. (Ctrl for Cmd outside macOS.)
 //
-// Deleting a block: the bar's Delete, or Cmd-Shift-Backspace, while it is being edited
-// (any typing in it is dropped). It goes from the file as a whole element: its lines when
-// it sits alone on them, else the element only. A table cell takes its row, and what the
-// deletion leaves empty goes too: a list, a table or a part of one, a list item that held
-// only the block, a quote, a figure, never a section, article, main, header, footer, nav
-// or the body. When more than the block goes (the rest of a table row, say), it asks
-// first and says what. The bar's Undo (or Cmd-Z with no block being edited) puts the last
-// deletion back, as long as the text around it is still in the file and edline has not
-// been restarted; otherwise git has it. The page reloads after either, so the blocks'
-// numbers match the file again.
+// Deleting a block: the bar's Delete, while the block is being edited (any typing in it
+// is dropped). It goes from the file as a whole element: its lines when it sits alone on
+// them, else the element only. A table cell takes its row, and what the deletion leaves
+// empty goes too: a list, a table or a part of one, a list item that held only the
+// block, a quote, a figure, never a section, article, main, header, footer, nav or the
+// body. When more than the block goes (the rest of a table row, say), it asks first and
+// says what. The bar's Undo (or Cmd-Z with no block being edited) puts the last deletion
+// back, as long as the text around it is still in the file and edline has not been
+// restarted; otherwise git has it. The page reloads after either, so the blocks' numbers
+// match the file again.
 //
 // Formatting, from the bar's buttons or the keys: bold (Cmd-B), italic (Cmd-I), code
 // (Cmd-E), a link (Cmd-K: with the caret in a link, change its address, or empty it to
-// remove the link) and Cmd-\ to clear bold, italic and code. On a selection it applies
-// to the selection, or takes it off when all of it already has it; with only a caret, to
-// the word around it. Bold and italic write the tags the site's pages use more (bare
-// <b> or <strong>, <i> or <em>; strong and em when neither is used), or what --bold and
-// --italic say. Typing stays plain text: pasting drops formatting, and no new
-// paragraphs, list items or images (do those in the HTML), nor <title> or the meta
+// remove the link) and the bar's Clear, which takes bold, italic and code off. On a
+// selection it applies to the selection, or takes it off when all of it already has it;
+// with only a caret, to the word around it. Bold and italic write the tags the site's
+// pages use more (bare <b> or <strong>, <i> or <em>; strong and em when neither is used),
+// or what --bold and --italic say. Typing stays plain text: pasting drops formatting, and
+// no new paragraphs, list items or images (do those in the HTML), nor <title> or the meta
 // description. A header or footer copied into every page is edited one page at a time.
 // PHP pages are not served (nothing here runs PHP). The pages' own scripts do not run
 // while editing (a content security policy allows only the editor's), so analytics see
-// nothing and no script rewrites the text being edited; --scripts lets them run, for
-// text a script must show first.
+// nothing and no script rewrites the text being edited; --scripts lets them run, for text
+// a script must show first.
 //
 // How a save finds its place: each editable block (an element whose content is text and
 // inline elements only; the outermost such) is numbered in the served page. The browser
@@ -624,8 +624,8 @@ function client(cfg) {
   };
   var MAKE = { bold: cfg.bold, italic: cfg.italic, code: 'code' };
   // The keys, with the platform's own modifier (on a Mac, Ctrl-E and Ctrl-K stay text keys).
-  var KEYS = { b: 'bold', i: 'italic', e: 'code', k: 'link', '\\': 'clear', u: 'none',
-    z: 'undo', Sz: 'redo', y: 'redo', Sbackspace: 'delete' };
+  var KEYS = { b: 'bold', i: 'italic', e: 'code', k: 'link', u: 'none',
+    z: 'undo', Sz: 'redo', y: 'redo' };
   // Deletes that can be undone, newest last ({file, token, gone}), and a message for the
   // page after the reload: kept for the tab, across reloads.
   var UNDO = 'edline.undo';
@@ -648,7 +648,8 @@ function client(cfg) {
 
   function tool(cmd, face, name, key, toggle) {
     return '<button type="button" tabindex="-1" disabled data-cmd="' + cmd + '" title="' + name +
-      ' (' + MOD + key + ')" aria-label="' + name + '"' + (toggle ? ' aria-pressed="false"' : '') +
+      (key ? ' (' + MOD + key + ')' : '') + '" aria-label="' + name + '"' +
+      (toggle ? ' aria-pressed="false"' : '') +
       '>' + face + '</button>';
   }
   var UNDO_TITLE = 'Put back the last block deleted on this page (' + MOD + 'Z with no text being edited)';
@@ -679,9 +680,9 @@ function client(cfg) {
     tool('bold', '<b>B</b>', 'Bold', 'B', true) + tool('italic', '<i>I</i>', 'Italic', 'I', true) +
     tool('code', '<code>&lt;/&gt;</code>', 'Code', 'E', true) +
     tool('link', 'Link', 'Link', 'K', true) +
-    tool('clear', 'Clear', 'Clear bold, italic and code', '\\', false) +
+    tool('clear', 'Clear', 'Clear bold, italic and code', '', false) +
     '</span><span class="tools" role="toolbar" aria-label="Blocks">' +
-    tool('delete', 'Delete', 'Delete this block', MAC ? '⇧⌫' : 'Shift+Backspace', false) +
+    tool('delete', 'Delete', 'Delete this block', '', false) +
     '<button type="button" tabindex="-1" disabled data-undo title="' + UNDO_TITLE +
     '" aria-label="Undo delete">Undo</button>' +
     '</span><span class="msg" role="status"></span></div>';

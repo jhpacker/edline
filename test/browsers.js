@@ -75,7 +75,7 @@ async function run(name) {
   await page.click('#two');
   await page.keyboard.type('typed');
   let loaded = page.waitForEvent('load');
-  await page.keyboard.press(mod + '+Shift+Backspace');
+  await page.click('button[data-cmd=delete]'); // in the bar's shadow root
   await loaded;
   const gone = fs.readFileSync(path.join(root, 'page.html'), 'utf8');
   if (gone !== WANT.replace('<p id="two">Second para.</p>\n', '')) problems.push('delete: ' + JSON.stringify(gone));

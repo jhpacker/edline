@@ -35,8 +35,8 @@ Click any paragraph, heading, list item, table cell, button or link text and typ
 | Undo, redo | ⌘Z, ⌘⇧Z |
 | Bold, italic, code | ⌘B, ⌘I, ⌘E, or the bar's buttons |
 | Add a link, or change one | ⌘K; in a link, an empty address removes it |
-| Clear bold, italic and code | ⌘\\ |
-| Delete the block | ⌘⇧⌫, or the bar's *Delete* |
+| Clear bold, italic and code | The bar's *Clear* |
+| Delete the block | The bar's *Delete* |
 | Put the deleted block back | ⌘Z with no text being edited, or the bar's *Undo* |
 | Follow a link | ⌘-click |
 | Browse without editing | Untick *Editing* in the bar |
@@ -61,9 +61,6 @@ than the block goes (the rest of a table row, say), it asks first and says what.
 *Undo* puts the last deletion on the page back, byte for byte, as long as the text around it is
 still in the file. edline keeps what it deleted until it stops; after that, `git diff` shows it.
 The page reloads after a deletion and after an undo.
-
-On a Mac, Chrome and Firefox also use ⌘⇧⌫ to clear your browsing history. edline takes the key
-only while a block is being edited; anywhere else on the page it is the browser's.
 
 ## What a save writes
 
