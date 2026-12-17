@@ -1,5 +1,5 @@
 {
-  "name": "edline",
+  "name": "@jpack/edline",
   "version": "0.1.0",
   "description": "Edit the text of pages an AI built for you, right in your browser. Each save changes only the words you changed in the HTML file: no rewritten markup, no separate editor.",
   "keywords": [
@@ -27,6 +27,9 @@
   "files": [
     "edline.js"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=18"
   },

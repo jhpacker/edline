@@ -17,7 +17,7 @@ person, an AI agent or a bot. We built edline to edit telltale.bot's own pages.
 ## Try it
 
 ```sh
-npx edline path/to/your/site
+npx @jpack/edline path/to/your/site
 ```
 
 Then open <http://localhost:8769/>. From a checkout of this repository, `node edline.js example`
