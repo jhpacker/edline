@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Checks edline's server on a temporary site: what it serves and instruments, the
-// content security policy, and what it refuses (dotfiles, '..', a symbolic link out of
-// the folder, another Host, a save without the page's Origin).
+// content security policy, a save, a deletion and its undo, and what it refuses
+// (dotfiles, '..', a symbolic link out of the folder, another Host, a save or deletion
+// without the page's Origin).
 //
 //   node test/server.js
 'use strict';
@@ -106,9 +107,41 @@ function start(port, extra) {
       (await save({ Origin: 'http://' + host }, Object.assign({}, edit, { file: '/link.html' }))).status === 404);
     const saved = await save({ Origin: 'http://' + host }, edit);
     ok('a save', saved.status === 200 && JSON.parse(saved.body).changed, saved.body);
-    ok('the file holds the edit and nothing else', fs.readFileSync(path.join(site, 'index.html'), 'utf8') ===
-      '<!doctype html>\n<title>Home</title>\n<body>\n<h1>Hello</h1>\n<p>One <b>two</b> three, four.</p>\n' +
-      '<script>document.title = "script ran"</script>\n</body>\n');
+    const edited = '<!doctype html>\n<title>Home</title>\n<body>\n<h1>Hello</h1>\n<p>One <b>two</b> three, four.</p>\n' +
+      '<script>document.title = "script ran"</script>\n</body>\n';
+    ok('the file holds the edit and nothing else', fs.readFileSync(path.join(site, 'index.html'), 'utf8') === edited);
+
+    const post = (route, headers, body) => request(port, {
+      method: 'POST', path: '/__edline/' + route,
+      headers: Object.assign({ Host: host, 'Content-Type': 'application/json' }, headers),
+    }, JSON.stringify(body));
+    const same = { Origin: 'http://' + host };
+    const gone = { file: '/index.html', id: 0, before: 'Hello' };
+    ok('a delete without the page\'s Origin is refused', (await post('delete', {}, gone)).status === 403);
+    ok('a delete from another Origin is refused',
+      (await post('delete', { Origin: 'http://evil.example' }, gone)).status === 403);
+    ok('a delete for another Host is refused', (await request(port, {
+      method: 'POST', path: '/__edline/delete',
+      headers: { Host: 'evil.example:' + port, Origin: 'http://evil.example:' + port, 'Content-Type': 'application/json' },
+    }, JSON.stringify(gone))).status === 403);
+    ok('a delete that is not JSON is refused',
+      (await post('delete', Object.assign({ 'Content-Type': 'text/plain' }, same), gone)).status === 415);
+    ok('a GET of the delete is refused', (await get('/__edline/delete')).status === 405);
+    ok('a delete in a page out of the folder is refused',
+      (await post('delete', same, Object.assign({}, gone, { file: '/link.html' }))).status === 404);
+    ok('the file is untouched by the refusals',
+      fs.readFileSync(path.join(site, 'index.html'), 'utf8') === edited);
+    const deleted = await post('delete', same, gone);
+    const token = deleted.status === 200 && JSON.parse(deleted.body).undo;
+    ok('a delete', !!token && JSON.parse(deleted.body).gone === '“Hello”', deleted.body);
+    ok('the file lost the block\'s line and nothing else',
+      fs.readFileSync(path.join(site, 'index.html'), 'utf8') === edited.replace('<h1>Hello</h1>\n', ''));
+    ok('an undo without the page\'s Origin is refused', (await post('undo', {}, { token })).status === 403);
+    const back = await post('undo', same, { token });
+    ok('an undo', back.status === 200 && JSON.parse(back.body).ok, back.body);
+    ok('the file is as it was', fs.readFileSync(path.join(site, 'index.html'), 'utf8') === edited);
+    const again = await post('undo', same, { token });
+    ok('an undo only once', again.status === 410, again.status + ' ' + again.body);
   } finally {
     server.kill();
   }

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Drives edline's editor in Chromium, Firefox and WebKit on a temporary page: bold,
-// italic across a link's end, undo and redo, a link from the address prompt, and the
-// save when the text loses focus. Needs Playwright and its browsers:
+// italic across a link's end, undo and redo, a link from the address prompt, the save
+// when the text loses focus, and deleting a block and putting it back. Needs Playwright
+// and its browsers:
 //
 //   npm install && npx playwright install chromium firefox webkit
 //   npm run test:browsers
@@ -16,7 +17,7 @@ const bin = path.join(__dirname, '..', 'edline.js');
 const PORT = 20000 + Math.floor(Math.random() * 20000);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'edline-browsers-'));
 const SRC = '<!doctype html>\n<meta charset="utf-8">\n<body style="width:600px">\n' +
-  '<p id="one">Read <a href=/docs>the docs</a> first, then the FAQ.</p>\n<p>Second para.</p>\n' +
+  '<p id="one">Read <a href=/docs>the docs</a> first, then the FAQ.</p>\n<p id="two">Second para.</p>\n' +
   '<div style="height:400px"></div>\n</body>\n';
 // No bare <b> or <i> on the page, so bold and italic write <strong> and <em>.
 const WANT = SRC.replace('<p id="one">Read <a href=/docs>the docs</a> first, then the FAQ.</p>',
@@ -70,6 +71,20 @@ async function run(name) {
   for (let i = 0; i < 50 && !/Saved|Not saved/.test(await msg(page)); i++) await page.waitForTimeout(100);
   const got = fs.readFileSync(path.join(root, 'page.html'), 'utf8');
   if (got !== WANT) problems.push('file: ' + JSON.stringify(got.split('\n')[3]) + ' (' + await msg(page) + ')');
+  // Delete the second paragraph (typing in it first, which goes too), then put it back.
+  await page.click('#two');
+  await page.keyboard.type('typed');
+  let loaded = page.waitForEvent('load');
+  await page.keyboard.press(mod + '+Shift+Backspace');
+  await loaded;
+  const gone = fs.readFileSync(path.join(root, 'page.html'), 'utf8');
+  if (gone !== WANT.replace('<p id="two">Second para.</p>\n', '')) problems.push('delete: ' + JSON.stringify(gone));
+  if (await page.$('#two')) problems.push('delete: the page still has the paragraph');
+  loaded = page.waitForEvent('load');
+  await page.keyboard.press(mod + '+z');
+  await loaded;
+  const back = fs.readFileSync(path.join(root, 'page.html'), 'utf8');
+  if (back !== WANT) problems.push('undo: ' + JSON.stringify(back) + ' (' + await msg(page) + ')');
   await browser.close();
   console.log((problems.length ? 'FAIL ' : 'ok   ') + name);
   problems.forEach(p => console.log('  ' + p));

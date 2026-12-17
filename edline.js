@@ -14,6 +14,17 @@
 // Cmd-Shift-Z undo and redo within the block being edited. Cmd-click follows a link; the
 // bar's Editing switch turns editing off to browse normally. (Ctrl for Cmd outside macOS.)
 //
+// Deleting a block: the bar's Delete, or Cmd-Shift-Backspace, while it is being edited
+// (any typing in it is dropped). It goes from the file as a whole element: its lines when
+// it sits alone on them, else the element only. A table cell takes its row, and what the
+// deletion leaves empty goes too: a list, a table or a part of one, a list item that held
+// only the block, a quote, a figure, never a section, article, main, header, footer, nav
+// or the body. When more than the block goes (the rest of a table row, say), it asks
+// first and says what. The bar's Undo (or Cmd-Z with no block being edited) puts the last
+// deletion back, as long as the text around it is still in the file and edline has not
+// been restarted; otherwise git has it. The page reloads after either, so the blocks'
+// numbers match the file again.
+//
 // Formatting, from the bar's buttons or the keys: bold (Cmd-B), italic (Cmd-I), code
 // (Cmd-E), a link (Cmd-K: with the caret in a link, change its address, or empty it to
 // remove the link) and Cmd-\ to clear bold, italic and code. On a selection it applies
@@ -37,9 +48,12 @@
 // writes it, and only what changed is written, as the browser writes it: bolding a
 // sentence with a link in it adds <b> and </b> and leaves the link's own tag alone,
 // while a link whose address changed gets the browser's quoting. When the two do not
-// line up, nothing is written and the page says so. Listens on 127.0.0.1 only; saves
-// need a same-origin request to a localhost Host, and only files under dir are served or
-// written (no dotfiles).
+// line up, nothing is written and the page says so. A deletion finds its block the same
+// way, keeps what it removed with the 80 characters on each side (in memory), and is
+// refused when it would change any other block (text after an element whose end tag is
+// left out would join the block before it). Listens on 127.0.0.1 only; saves, deletions
+// and undos need a same-origin request to a localhost Host, and only files under dir are
+// served or written (no dotfiles).
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -363,25 +377,28 @@ function diff(B, A) {
   return out;
 }
 
+// The block a request names among list, the file's blocks: number id, checked against
+// before (its innerHTML in the browser when it took focus), or when the file has changed
+// since the page loaded, the block with that text nearest id. Else a 409 ending with
+// instead (what to do in the HTML).
+function find(src, list, id, before, instead) {
+  const B0 = tokens(before);
+  const fits = u => sameKeys(tokens(src.slice(u.open, u.close)), B0);
+  if (list[id] && fits(list[id])) return list[id];
+  let best = -1;
+  list.forEach((x, j) => {
+    if (fits(x) && (best < 0 || Math.abs(j - id) < Math.abs(best - id))) best = j;
+  });
+  if (best >= 0) return list[best];
+  throw new HttpError(409, 'this text does not match the file any more. Reload the page ' +
+    '(the file may have changed); if it keeps happening, ' + instead + ' in the HTML.');
+}
+
 // Applies one block's edit to file: the browser's innerHTML before and after. Returns
 // {changed, inner (the block's new source HTML), edits: [[old, new], ...]}.
 function save(file, id, before, after) {
   const src = fs.readFileSync(file, 'utf8');
-  const list = units(parse(src));
-  const B0 = tokens(before);
-  const fits = u => sameKeys(tokens(src.slice(u.open, u.close)), B0);
-  let u = list[id] && fits(list[id]) ? list[id] : null;
-  if (!u) { // the file changed since the page loaded: the block with this text nearest id
-    let best = -1;
-    list.forEach((x, j) => {
-      if (fits(x) && (best < 0 || Math.abs(j - id) < Math.abs(best - id))) best = j;
-    });
-    if (best >= 0) u = list[best];
-  }
-  if (!u) {
-    throw new HttpError(409, 'this text does not match the file any more. Reload the page ' +
-      '(the file may have changed); if it keeps happening, edit this part in the HTML.');
-  }
+  const u = find(src, units(parse(src)), id, before, 'edit this part');
   // Browsers add a <br> when a block is emptied or ends in a space, and the editor's line
   // break at the very end leaves one break too many.
   if (BR_END.test(after) && !BR_END.test(before)) after = after.replace(BR_END, '$1');
@@ -411,6 +428,130 @@ function save(file, id, before, after) {
   if (!edits.length) return { changed: false, inner };
   fs.writeFileSync(file, src.slice(0, u.open) + out + src.slice(u.close));
   return { changed: true, inner: out, edits };
+}
+
+// --- Deleting a block -------------------------------------------------------------------
+
+// What goes with a deleted block when it leaves it empty: a list, a table or a part of
+// one, a list item or table cell that held only the block, a quote, a figure. A table
+// cell always takes its row. Nothing else, so never a section, article, main, header,
+// footer, nav or the body.
+const EMPTIED = Object.assign(Object.create(null), {
+  ul: 'list', ol: 'list', menu: 'list', dl: 'list', li: 'list item', table: 'table',
+  thead: 'table head', tbody: 'table body', tfoot: 'table foot', tr: 'table row',
+  td: 'table cell', th: 'table cell', blockquote: 'quote', figure: 'figure',
+});
+// Content that is not a block of text; when any goes with a block, the delete asks first.
+const MEDIA = new Set(('img svg math picture video audio iframe object embed canvas input ' +
+  'select textarea button hr form script style template').split(' '));
+// Characters kept on each side of a deleted block, to find its place again.
+const CONTEXT = 80;
+
+// An element's text, spaces collapsed, cut to n characters, in quotes.
+function quoted(html, n) {
+  const t = tokens(html).map(x => x.k).filter(k => k.length < 2 || k[0] !== '<').join('')
+    .replace(/\s+/g, ' ').trim();
+  return '“' + (t.length > n ? t.slice(0, n - 1) + '…' : t) + '”';
+}
+
+// The end of x's own source: where its end tag is left out (an <li> closed by the next
+// <li>), before the whitespace that leads to the tag that closed it.
+function ownEnd(src, x) {
+  let e = x.end;
+  if (x.close === e) while (e > x.open && /\s/.test(src[e - 1])) e--;
+  return e;
+}
+
+// Deletes block id (before: its innerHTML in the browser when it took focus) from file,
+// with what it leaves empty (EMPTIED): whole lines when that sits alone on its lines,
+// else the element only. When other text or content would go too, nothing is written
+// unless sure is the key of this very deletion: it returns {ask (the question, saying
+// what goes), sure (the key)}. Otherwise {gone (what went, in words), undo: {at, text,
+// pre, post}}: the text removed, where, and the text on each side of it.
+function remove(file, id, before, sure) {
+  const src = fs.readFileSync(file, 'utf8');
+  const list = units(parse(src));
+  const u = find(src, list, id, before, 'delete it');
+  let t = u;
+  for (;;) {
+    const p = t.parent;
+    if ((t.name === 'td' || t.name === 'th') && p.name === 'tr') t = p;
+    else if (EMPTIED[p.name] && !p.text && p.children.length === 1) t = p;
+    else break;
+  }
+  let a = t.start;
+  let b = ownEnd(src, t);
+  const ls = src.lastIndexOf('\n', a - 1) + 1;
+  const le = src.indexOf('\n', b);
+  if (!/\S/.test(src.slice(ls, a)) && !/\S/.test(src.slice(b, le < 0 ? src.length : le))) {
+    a = ls;
+    b = le < 0 ? src.length : le + 1;
+  }
+  const out = src.slice(0, a) + src.slice(b);
+  // Every other block must stay as it was: with an end tag left out, text after the
+  // deleted element could join the block before it.
+  const norm = s => s.replace(/\s+/g, ' ').trim();
+  const kept = list.filter(x => x.start < a || x.start >= b).map(x => norm(src.slice(x.open, x.close)));
+  const now = units(parse(out)).map(x => norm(out.slice(x.open, x.close)));
+  if (kept.length !== now.length || kept.some((s, i) => s !== now[i])) {
+    throw new HttpError(409, 'deleting this would change the text around it, so nothing was ' +
+      'deleted: delete it in the HTML.');
+  }
+  const others = list.filter(x => x !== u && x.start >= a && x.start < b);
+  let more = t !== u && t.text;
+  const holds = c => { for (let x = u.parent; x; x = x.parent) if (x === c) return true; return false; };
+  if (t !== u) {
+    (function walk(x) {
+      for (const c of x.children) {
+        if (c === u || others.includes(c)) continue;
+        if (MEDIA.has(c.name) || (c.text && !holds(c))) more = true;
+        walk(c);
+      }
+    })(t);
+  }
+  const text = src.slice(a, b);
+  const own = quoted(src.slice(u.open, u.close), 40);
+  if (others.length || more) {
+    const key = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+    if (sure !== key) {
+      const items = [own].concat(others.slice(0, 3).map(x => quoted(src.slice(x.open, x.close), 40)));
+      if (others.length > 3) items.push((others.length - 3) + ' more');
+      if (more) items.push('more that is not text');
+      const last = items.pop();
+      return {
+        ask: 'Delete the ' + EMPTIED[t.name] + ': ' +
+          (items.length ? items.join(', ') + ' and ' : '') + last + '?',
+        sure: key,
+      };
+    }
+  }
+  fs.writeFileSync(file, out);
+  return {
+    gone: t === u ? own : 'the ' + EMPTIED[t.name] + ' with ' + own,
+    undo: { at: a, text, pre: src.slice(Math.max(0, a - CONTEXT), a), post: src.slice(b, b + CONTEXT) },
+  };
+}
+
+// Puts a deleted block back (rec: remove's undo) where the text that was on each side of
+// it still meets: the CONTEXT characters on each side (where they meet more than once,
+// the place nearest where it was), else the 24 on each side, met once. Else a 409.
+function restore(file, rec) {
+  const src = fs.readFileSync(file, 'utf8');
+  for (const n of [CONTEXT, 24]) {
+    const pre = rec.pre.slice(-n);
+    const joint = pre + rec.post.slice(0, n);
+    const hits = [];
+    if (!joint) hits.push(Math.min(rec.at, src.length));
+    for (let i = joint ? src.indexOf(joint) : -1; i >= 0; i = src.indexOf(joint, i + 1)) {
+      hits.push(i + pre.length);
+    }
+    if (!hits.length || (n < CONTEXT && hits.length > 1)) continue;
+    const at = hits.reduce((x, y) => (Math.abs(y - rec.at) < Math.abs(x - rec.at) ? y : x));
+    fs.writeFileSync(file, src.slice(0, at) + rec.text + src.slice(at));
+    return at;
+  }
+  throw new HttpError(409, 'the text around it has changed since. Restore it from git ' +
+    '(git diff shows it).');
 }
 
 // --- The page --------------------------------------------------------------------------
@@ -484,7 +625,11 @@ function client(cfg) {
   var MAKE = { bold: cfg.bold, italic: cfg.italic, code: 'code' };
   // The keys, with the platform's own modifier (on a Mac, Ctrl-E and Ctrl-K stay text keys).
   var KEYS = { b: 'bold', i: 'italic', e: 'code', k: 'link', '\\': 'clear', u: 'none',
-    z: 'undo', Sz: 'redo', y: 'redo' };
+    z: 'undo', Sz: 'redo', y: 'redo', Sbackspace: 'delete' };
+  // Deletes that can be undone, newest last ({file, token, gone}), and a message for the
+  // page after the reload: kept for the tab, across reloads.
+  var UNDO = 'edline.undo';
+  var FLASH = 'edline.flash';
   // Elements that count as one character of a block's text.
   var LEAF = { br: 1, img: 1, svg: 1, math: 1, picture: 1 };
   var WORD = /[\p{L}\p{N}\p{M}_'’-]/u;
@@ -506,6 +651,7 @@ function client(cfg) {
       ' (' + MOD + key + ')" aria-label="' + name + '"' + (toggle ? ' aria-pressed="false"' : '') +
       '>' + face + '</button>';
   }
+  var UNDO_TITLE = 'Put back the last block deleted on this page (' + MOD + 'Z with no text being edited)';
   var host = document.createElement('div');
   var sh = host.attachShadow({ mode: 'open' });
   sh.innerHTML =
@@ -522,6 +668,7 @@ function client(cfg) {
     'button:hover:not(:disabled){background:#2d4540}' +
     'button[aria-pressed=true]{background:#0b8a6f;border-color:#0b8a6f;color:#fff}' +
     'button:disabled{opacity:.4;cursor:default}' +
+    'button[data-cmd=delete]:hover:not(:disabled){background:#7a2e26;border-color:#a8473b}' +
     'button b{letter-spacing:0}button i{font-family:Georgia,serif}' +
     'button code{font:12px ui-monospace,Menlo,monospace}' +
     '.msg{color:#b9cbc6}.msg.ok{color:#7ee2a0}.msg.note{color:#ffd479}' +
@@ -533,12 +680,17 @@ function client(cfg) {
     tool('code', '<code>&lt;/&gt;</code>', 'Code', 'E', true) +
     tool('link', 'Link', 'Link', 'K', true) +
     tool('clear', 'Clear', 'Clear bold, italic and code', '\\', false) +
+    '</span><span class="tools" role="toolbar" aria-label="Blocks">' +
+    tool('delete', 'Delete', 'Delete this block', MAC ? '⇧⌫' : 'Shift+Backspace', false) +
+    '<button type="button" tabindex="-1" disabled data-undo title="' + UNDO_TITLE +
+    '" aria-label="Undo delete">Undo</button>' +
     '</span><span class="msg" role="status"></span></div>';
   document.body.appendChild(host);
   var sel = sh.querySelector('select');
   var box = sh.querySelector('input');
   var msg = sh.querySelector('.msg');
   var buttons = Array.prototype.slice.call(sh.querySelectorAll('button[data-cmd]'));
+  var undoButton = sh.querySelector('button[data-undo]');
   cfg.pages.forEach(function (p) {
     var o = document.createElement('option');
     o.value = o.textContent = p;
@@ -556,14 +708,16 @@ function client(cfg) {
     bt.addEventListener('mousedown', function (e) { e.preventDefault(); });
     bt.addEventListener('click', function () { run(bt.getAttribute('data-cmd')); });
   });
+  undoButton.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  undoButton.addEventListener('click', function () { undoDelete(); });
 
   var timer = 0;
-  function say(text, kind) {
+  function say(text, kind, ms) {
     clearTimeout(timer);
     msg.textContent = text;
     msg.className = 'msg' + (kind ? ' ' + kind : '');
     if (kind === 'ok' || kind === 'note') {
-      timer = setTimeout(function () { say(on ? HINT : 'Editing is off'); }, 4000);
+      timer = setTimeout(function () { say(on ? HINT : 'Editing is off'); }, ms || 4000);
     }
   }
 
@@ -949,6 +1103,7 @@ function client(cfg) {
     var el = editing();
     if (!el) return;
     if (cmd === 'undo' || cmd === 'redo') undo(el, cmd === 'redo');
+    else if (cmd === 'delete') removeBlock(el);
     else if (cmd === 'link') editLink(el);
     else if (SETS[cmd]) format(el, cmd);
   }
@@ -1084,6 +1239,9 @@ function client(cfg) {
       }
       bt.setAttribute('aria-pressed', pressed ? 'true' : 'false');
     });
+    var u = lastUndo();
+    undoButton.disabled = !on || !u;
+    undoButton.title = u ? 'Put back ' + u.gone + ' (' + MOD + 'Z with no text being edited)' : UNDO_TITLE;
   }
   var syncing = 0;
   document.addEventListener('selectionchange', function () {
@@ -1125,6 +1283,17 @@ function client(cfg) {
     return t.innerHTML;
   }
 
+  // A request to the server; the answer's JSON, or {ok: false, error} when there is none.
+  function post(route, obj) {
+    return fetch('/__edline/' + route, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj)
+    }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; });
+    }, function (err) {
+      return { ok: false, error: 'edline is not answering (' + err.message + ')' };
+    });
+  }
+
   function commit(el) {
     var b = before.get(el);
     before.delete(el);
@@ -1133,12 +1302,9 @@ function client(cfg) {
     el.classList.remove('edline-ok', 'edline-bad');
     pending++;
     say('Saving…');
-    var body = JSON.stringify({ file: file, id: +el.getAttribute('data-edline'), before: b, after: a });
+    var body = { file: file, id: +el.getAttribute('data-edline'), before: b, after: a };
     queue = queue.then(function () {
-      return fetch('/__edline/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body })
-        .then(function (r) {
-          return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; });
-        })
+      return post('save', body)
         .then(function (j) {
           if (!j.ok) throw new Error(j.error || 'not saved');
           if (document.activeElement === el) {
@@ -1155,6 +1321,87 @@ function client(cfg) {
           say('Not saved: ' + err.message, 'bad');
         })
         .then(function () { pending--; });
+    });
+  }
+
+  // --- Deleting a block, and putting it back. Either reloads the page, so the blocks'
+  // numbers match the file again.
+  function undos() {
+    try { return JSON.parse(sessionStorage.getItem(UNDO)) || []; } catch (e) { return []; }
+  }
+  function setUndos(list) {
+    try { sessionStorage.setItem(UNDO, JSON.stringify(list.slice(-20))); } catch (e) { /* lost at reload */ }
+  }
+  function lastUndo() {
+    var mine = undos().filter(function (u) { return u.file === file; });
+    return mine[mine.length - 1] || null;
+  }
+  function reload(text) {
+    try { sessionStorage.setItem(FLASH, text); } catch (e) { /* no message after it */ }
+    location.reload();
+  }
+
+  // Deletes the block being edited from the file, dropping any typing in it first; when
+  // more than the block would go, the server says what, and asks.
+  function removeBlock(el) {
+    var b = before.get(el);
+    var typed = el.innerHTML;
+    var body = { file: file, id: +el.getAttribute('data-edline'), before: b };
+    before.delete(el);
+    el.innerHTML = b;
+    el.blur();
+    // Back to editing the block, with the typing, when nothing was deleted.
+    function resume() {
+      var a = document.activeElement;
+      if (!on || (a && a !== document.body && a !== host)) return;
+      el.innerHTML = typed;
+      el.focus();
+      before.set(el, b);
+    }
+    function ask() {
+      return post('delete', body).then(function (j) {
+        if (!j.ask) return j;
+        if (!confirm(j.ask)) return null;
+        body.sure = j.sure;
+        return ask();
+      });
+    }
+    pending++;
+    say('Deleting…');
+    queue = queue.then(ask).then(function (j) {
+      pending--;
+      if (!j) {
+        resume();
+        say('Not deleted', 'note');
+      } else if (!j.ok) {
+        resume();
+        el.classList.add('edline-bad');
+        say('Not deleted: ' + (j.error || 'no answer'), 'bad');
+      } else {
+        setUndos(undos().concat([{ file: file, token: j.undo, gone: j.gone }]));
+        reload('Deleted ' + j.gone + ' from ' + file.slice(1) + ' · ' + MOD + 'Z or Undo puts it back');
+      }
+    });
+  }
+
+  // Puts back the last block deleted on this page, if the text around it is still there.
+  function undoDelete() {
+    var u = on && lastUndo();
+    if (!u) return;
+    var el = editing();
+    if (el) el.blur(); // its edit is saved first
+    pending++;
+    say('Putting it back…');
+    queue = queue.then(function () {
+      return post('undo', { token: u.token });
+    }).then(function (j) {
+      pending--;
+      setUndos(undos().filter(function (x) { return x.token !== u.token; }));
+      if (j.ok) reload('Put back ' + u.gone + ' in ' + file.slice(1));
+      else {
+        say('Not put back: ' + (j.error || 'no answer'), 'bad');
+        sync();
+      }
     });
   }
 
@@ -1180,8 +1427,17 @@ function client(cfg) {
       if (el) el.blur();
       return;
     }
-    if (!el || !on) return;
     var mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    // With no text being edited, undo puts back the last block deleted on this page
+    // (not in a form field of the page's, or the bar's page list).
+    var t0 = e.composedPath ? e.composedPath()[0] : e.target;
+    if (!el && on && mod && !e.altKey && !e.shiftKey && k === 'z' && lastUndo() &&
+        !(t0 && (t0.isContentEditable || /^(input|textarea|select)$/.test(t0.localName)))) {
+      e.preventDefault();
+      undoDelete();
+      return;
+    }
+    if (!el || !on) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       if (before.has(el)) el.innerHTML = before.get(el);
@@ -1247,6 +1503,12 @@ function client(cfg) {
   });
 
   setOn(on);
+  var flash = null;
+  try {
+    flash = sessionStorage.getItem(FLASH);
+    sessionStorage.removeItem(FLASH);
+  } catch (e) { /* none */ }
+  if (flash && on) say(flash, 'ok', 8000);
 }
 
 // The tags bold and italic write: --bold and --italic, else the one the pages use more
@@ -1347,7 +1609,9 @@ function handle(req, res) {
   if (host !== 'localhost:' + PORT && host !== '127.0.0.1:' + PORT) return send(res, 403, 'Forbidden');
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/__edline/edit.js') return send(res, 200, clientScript(), TYPES['.js']);
-  if (url.pathname === '/__edline/save') return saveRoute(req, res);
+  if (url.pathname === '/__edline/save') return jsonRoute(req, res, saveRequest);
+  if (url.pathname === '/__edline/delete') return jsonRoute(req, res, deleteRequest);
+  if (url.pathname === '/__edline/undo') return jsonRoute(req, res, undoRequest);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'GET only');
   let rel;
   try { rel = decodeURIComponent(url.pathname); } catch (e) { return send(res, 400, 'Bad path'); }
@@ -1383,7 +1647,9 @@ function short(s) {
   return JSON.stringify(s.length > 70 ? s.slice(0, 67) + '...' : s);
 }
 
-function saveRoute(req, res) {
+// A POST from the editor's own page (its Origin) as JSON: fn gets the request's object
+// and returns the answer's fields.
+function jsonRoute(req, res, fn) {
   const reply = (status, obj) => send(res, status, JSON.stringify(obj), TYPES['.json']);
   if (req.method !== 'POST') return reply(405, { ok: false, error: 'POST only' });
   if (req.headers.origin !== 'http://' + req.headers.host) return reply(403, { ok: false, error: 'bad origin' });
@@ -1400,24 +1666,67 @@ function saveRoute(req, res) {
     try {
       let q;
       try { q = JSON.parse(body); } catch (e) { throw new HttpError(400, 'bad JSON'); }
-      if (!q || typeof q.file !== 'string' || !Number.isInteger(q.id) ||
-          typeof q.before !== 'string' || typeof q.after !== 'string') {
-        throw new HttpError(400, 'bad request');
-      }
-      const file = PAGE.test(q.file) && inRoot(q.file);
-      if (!file || !stat(file)) throw new HttpError(404, 'no such page: ' + q.file);
-      const r = save(file, q.id, q.before, q.after);
-      if (r.changed) {
-        const shown = r.edits.slice(0, 3).map(([o, n]) => short(o) + ' -> ' + short(n)).join('; ');
-        const more = r.edits.length > 3 ? ' (and ' + (r.edits.length - 3) + ' more)' : '';
-        console.log('saved ' + q.file.slice(1) + ': ' + shown + more);
-      }
-      reply(200, { ok: true, changed: r.changed, inner: r.inner });
+      if (!q || typeof q !== 'object') throw new HttpError(400, 'bad request');
+      reply(200, Object.assign({ ok: true }, fn(q)));
     } catch (e) {
       if (!e.status) console.error(e);
       reply(e.status || 500, { ok: false, error: e.status ? e.message : 'server error: ' + e.message });
     }
   });
+}
+
+// The file of a page a request names, if it is a page under the folder.
+function pageFile(name) {
+  const file = PAGE.test(name) && inRoot(name);
+  if (!file || !stat(file)) throw new HttpError(404, 'no such page: ' + name);
+  return file;
+}
+
+function saveRequest(q) {
+  if (typeof q.file !== 'string' || !Number.isInteger(q.id) ||
+      typeof q.before !== 'string' || typeof q.after !== 'string') {
+    throw new HttpError(400, 'bad request');
+  }
+  const r = save(pageFile(q.file), q.id, q.before, q.after);
+  if (r.changed) {
+    const shown = r.edits.slice(0, 3).map(([o, n]) => short(o) + ' -> ' + short(n)).join('; ');
+    const more = r.edits.length > 3 ? ' (and ' + (r.edits.length - 3) + ' more)' : '';
+    console.log('saved ' + q.file.slice(1) + ': ' + shown + more);
+  }
+  return { changed: r.changed, inner: r.inner };
+}
+
+// What deletes removed, to put back, by a random token the page keeps (sessionStorage):
+// in memory only, the latest UNDO_MAX.
+const UNDOS = new Map();
+const UNDO_MAX = 100;
+
+function deleteRequest(q) {
+  if (typeof q.file !== 'string' || !Number.isInteger(q.id) || typeof q.before !== 'string' ||
+      (q.sure !== undefined && typeof q.sure !== 'string')) {
+    throw new HttpError(400, 'bad request');
+  }
+  const file = pageFile(q.file);
+  const r = remove(file, q.id, q.before, q.sure);
+  if (r.ask) return { ok: false, ask: r.ask, sure: r.sure };
+  const token = crypto.randomBytes(16).toString('hex');
+  UNDOS.set(token, { file, page: q.file, rec: r.undo });
+  if (UNDOS.size > UNDO_MAX) UNDOS.delete(UNDOS.keys().next().value);
+  console.log('deleted from ' + q.file.slice(1) + ': ' + short(r.undo.text));
+  return { gone: r.gone, undo: token };
+}
+
+function undoRequest(q) {
+  if (typeof q.token !== 'string') throw new HttpError(400, 'bad request');
+  const u = UNDOS.get(q.token);
+  if (!u) {
+    throw new HttpError(410, 'edline no longer has it (it was restarted since). Restore it from ' +
+      'git (git diff shows it).');
+  }
+  UNDOS.delete(q.token); // tried once: if the text around it has changed, git it is
+  restore(u.file, u.rec);
+  console.log('put back in ' + u.page.slice(1) + ': ' + short(u.rec.text));
+  return {};
 }
 
 if (require.main === module) {
@@ -1466,4 +1775,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parse, units, tokens, diff, save, instrument, preferred, options };
+module.exports = { parse, units, tokens, diff, save, remove, restore, instrument, preferred, options };

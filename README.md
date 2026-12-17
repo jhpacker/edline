@@ -36,6 +36,8 @@ Click any paragraph, heading, list item, table cell, button or link text and typ
 | Bold, italic, code | ⌘B, ⌘I, ⌘E, or the bar's buttons |
 | Add a link, or change one | ⌘K; in a link, an empty address removes it |
 | Clear bold, italic and code | ⌘\\ |
+| Delete the block | ⌘⇧⌫, or the bar's *Delete* |
+| Put the deleted block back | ⌘Z with no text being edited, or the bar's *Undo* |
 | Follow a link | ⌘-click |
 | Browse without editing | Untick *Editing* in the bar |
 
@@ -46,6 +48,22 @@ With only a caret, it applies to the word around it. Bold and italic write the t
 already use more: bare `<b>` or `<strong>`, `<i>` or `<em>` (`<strong>` and `<em>` when neither
 is used). `--bold` and `--italic` choose. The bar's page list has every `.html` and `.htm` file in
 the folder.
+
+## Deleting a block
+
+*Delete* removes the block you are editing from the file, as a whole element: its lines when it
+sits alone on them, else only the element. Anything you typed in it first is dropped. A table cell
+takes its whole row, and what the deletion leaves empty goes with it: a list, a table or a part of
+one, a list item that held only the block, a quote, a figure. Never more than that: never a
+`<section>`, `<article>`, `<main>`, `<header>`, `<footer>`, `<nav>` or the `<body>`. When more
+than the block goes (the rest of a table row, say), it asks first and says what.
+
+*Undo* puts the last deletion on the page back, byte for byte, as long as the text around it is
+still in the file. edline keeps what it deleted until it stops; after that, `git diff` shows it.
+The page reloads after a deletion and after an undo.
+
+On a Mac, Chrome and Firefox also use ⌘⇧⌫ to clear your browsing history. edline takes the key
+only while a block is being edited; anywhere else on the page it is the browser's.
 
 ## What a save writes
 
@@ -104,14 +122,14 @@ edline [dir] [options]
 
 - It listens on 127.0.0.1 only and answers only requests for `localhost` or `127.0.0.1` at its
   port, so another website cannot reach it through DNS rebinding.
-- A save must come from the editor's own page (its `Origin`) as JSON.
+- A save, deletion or undo must come from the editor's own page (its `Origin`) as JSON.
 - It serves and writes only files inside the folder: no dotfiles or dotted folders (such as
   `.git` or `.env`), no `..`, and no symbolic link that leads outside.
 
 ## Tests
 
 ```sh
-npm test                 # saves, byte for byte, and the server's rules
+npm test                 # saves and deletions, byte for byte, and the server's rules
 npm install && npx playwright install chromium firefox webkit
 npm run test:browsers    # the editor in Chromium, Firefox and WebKit
 ```
