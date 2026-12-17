@@ -46,10 +46,11 @@
 // changed since), and diffs the browser's before and after token by token (entities
 // decoded; a longest common subsequence). Every token the edit kept stays as the source
 // writes it, and only what changed is written, as the browser writes it: bolding a
-// sentence with a link in it adds <b> and </b> and leaves the link's own tag alone,
-// while a link whose address changed gets the browser's quoting. When the two do not
-// line up, nothing is written and the page says so. A deletion finds its block the same
-// way, keeps what it removed with the 80 characters on each side (in memory), and is
+// sentence with a link in it adds <b> and </b> and leaves the link's own tag alone, while
+// a link whose address changed gets the browser's quoting (an attribute that something
+// else in the page changed, such as an empty style="", is not written). When the two do
+// not line up, nothing is written and the page says so. A deletion finds its block the
+// same way, keeps what it removed with the 80 characters on each side (in memory), and is
 // refused when it would change any other block (text after an element whose end tag is
 // left out would join the block before it). Listens on 127.0.0.1 only; saves, deletions
 // and undos need a same-origin request to a localhost Host, and only files under dir are
@@ -279,9 +280,11 @@ function atomEnd(s, name, from) {
 // Tokens of an HTML fragment, each {s: offset, k: what it means}: a character (an
 // entity decoded), a tag by name only ('<b>', '</b>'), an atom whole ('<svg>'), or a
 // comment as written. Two serializations of one DOM give the same k sequence. With full,
-// a tag's key is the tag as written, attributes included, and an atom's the atom: for
-// comparing two of the browser's own serializations, where an unchanged tag reads the
-// same and a changed attribute is a change.
+// a tag's key has its href too, and an atom's is the atom as written: for comparing two
+// of the browser's own serializations, where a link's new address is a change but no
+// other attribute is (the editor changes no other, and what something else in the page
+// sets, such as the empty style="" left behind when a style is set and taken off again,
+// is not the person's edit).
 function tokens(s, full) {
   const out = [];
   const n = s.length;
@@ -301,7 +304,10 @@ function tokens(s, full) {
       if (gt >= 0) {
         const name = m[2].toLowerCase();
         const j = !m[1] && ATOM.has(name) && s[gt - 1] !== '/' ? atomEnd(s, name, gt + 1) : gt + 1;
-        out.push({ s: i, k: full ? s.slice(i, j) : '<' + m[1] + name + '>' });
+        let k = '<' + m[1] + name + '>';
+        if (full && j !== gt + 1) k = s.slice(i, j);
+        else if (full && !m[1]) k = '<' + name + hrefOf(s.slice(i, j)) + '>';
+        out.push({ s: i, k });
         i = j;
         continue;
       }
@@ -319,6 +325,12 @@ function tokens(s, full) {
     i += ch.length;
   }
   return out;
+}
+
+// A tag's href, as ' href="..."' (or '' without one).
+function hrefOf(tag) {
+  const m = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(tag);
+  return m ? ' href="' + (m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3]) + '"' : '';
 }
 
 function sameKeys(a, b) {
@@ -420,6 +432,8 @@ function save(file, id, before, after) {
     // where the changed span already had one.
     const was = before.slice(at(B, before.length, b0), at(B, before.length, b1));
     if (!/&nbsp;|\u00a0/.test(was)) repl = repl.replace(/&nbsp;|\u00a0/g, ' ');
+    // Nor an empty style="" the span did not have (see tokens).
+    if (!/\sstyle=""/.test(was)) repl = repl.replace(/(<[a-zA-Z][^>]*?)\s+style=""/g, '$1');
     const old = out.slice(from, to);
     if (old === repl) continue;
     out = out.slice(0, from) + repl + out.slice(to);

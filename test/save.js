@@ -99,6 +99,24 @@ check('a link removed',
   'Go there now',
   '<p>Go there now</p>');
 
+check('an empty style something else left on a link is not written',
+  '<p>Go <a href=/x>there</a> now</p>',
+  'Go <a href="/x">there</a> now',
+  'Go <a href="/x" style="">there</a> now, fast',
+  '<p>Go <a href=/x>there</a> now, fast</p>');
+
+check('nothing but an attribute something else set writes nothing',
+  '<nav><a href="/blog/">Blog</a> <a class=x href="/docs.html">Docs</a></nav>',
+  '<a href="/blog/">Blog</a> <a class="x" href="/docs.html">Docs</a>',
+  '<a href="/blog/" style="">Blog</a> <a class="x y" href="/docs.html" style="color: red;">Docs</a>',
+  null);
+
+check('a link\'s new address without the empty style left on it',
+  '<p>See <a href=\'/a\'>docs</a>.</p>',
+  'See <a href="/a">docs</a>.',
+  'See <a href="/b" style="">docs</a>.',
+  '<p>See <a href="/b">docs</a>.</p>');
+
 check('line breaks and indentation in the source stay',
   '<p>\n  One line\n  and <b>two</b>\n</p>',
   '\n  One line\n  and <b>two</b>\n',
