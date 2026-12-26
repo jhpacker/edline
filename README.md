@@ -101,6 +101,9 @@ If the file and the page no longer line up, nothing is written and the page says
   editing. `--scripts` lets them run. Text a script puts on the page cannot be edited either way:
   it is not in the file.
 - **Shared parts.** A header or footer copied into every page is edited one page at a time.
+- **Hidden copies of the text.** Some pages repeat their text in a JSON-LD block for search engines,
+  such as an FAQ's questions and answers. edline changes only the text you see, so update that
+  block yourself, or rebuild it with a script before you publish.
 - **Pasted formatting.** Pasting inserts plain text.
 
 ## Options
